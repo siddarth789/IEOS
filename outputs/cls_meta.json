@@ -1,0 +1,61 @@
+{
+  "classes": [
+    "fire",
+    "flood",
+    "water",
+    "cloud",
+    "land"
+  ],
+  "img_size": 224,
+  "temperature": 0.55,
+  "ece_before": 0.048290380102906344,
+  "ece_after": 0.020393380166129845,
+  "test_accuracy": 0.9319148936170213,
+  "macro_f1": 0.9254177162715784,
+  "per_class": {
+    "fire": {
+      "precision": 1.0,
+      "recall": 0.9845360824742269,
+      "f1-score": 0.9922077922077922,
+      "support": 194.0
+    },
+    "flood": {
+      "precision": 0.9927710843373494,
+      "recall": 0.8637316561844863,
+      "f1-score": 0.9237668161434978,
+      "support": 477.0
+    },
+    "water": {
+      "precision": 0.9367088607594937,
+      "recall": 0.9779735682819384,
+      "f1-score": 0.9568965517241379,
+      "support": 227.0
+    },
+    "cloud": {
+      "precision": 0.8446601941747572,
+      "recall": 1.0,
+      "f1-score": 0.9157894736842105,
+      "support": 174.0
+    },
+    "land": {
+      "precision": 0.7619047619047619,
+      "recall": 0.9320388349514563,
+      "f1-score": 0.8384279475982532,
+      "support": 103.0
+    }
+  },
+  "counts": {
+    "train": 6088,
+    "val": 1175,
+    "test": 1175
+  },
+  "class_counts": {
+    "fire": 1234,
+    "flood": 3449,
+    "water": 1713,
+    "cloud": 1342,
+    "land": 700
+  },
+  "train_minutes": 44.110770205656685,
+  "pretrained": true
+}

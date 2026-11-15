@@ -1,0 +1,10 @@
+﻿tensorflow>=2.16
+numpy
+opencv-python
+scikit-learn
+matplotlib
+streamlit
+pytest
+pandas
+Pillow
+huggingface-hub

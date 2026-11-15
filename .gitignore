@@ -1,0 +1,16 @@
+﻿venv/
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+
+dataset/
+Flood_dataset/
+backup_before_demo/
+
+.env
+.env.*
+.streamlit/secrets.toml
+
+outputs/satellite_cls_old.keras
+outputs/water_unet_old.keras
