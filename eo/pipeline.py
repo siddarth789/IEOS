@@ -186,7 +186,7 @@ class OnboardPipeline:
 
     def segment(self, tiles, batch=32):
 
-        SEG_THRESHOLD = 0.75
+        SEG_THRESHOLD = 0.80
 
         if self.seg is None or len(tiles) == 0:
             return np.zeros(

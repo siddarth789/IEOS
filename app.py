@@ -1,20 +1,22 @@
+
 """
-app.py - ROMEO mission-control dashboard.
-
-Tab 1: Upload a satellite scene, configure downlink policy,
-       and view classification, segmentation and transmission decisions.
-
-Tab 2: View model quality metrics and evaluation results.
+ROMEO-EO Onboard Mission Control
+Satellite image classification, segmentation,
+adaptive downlink and Ground Station demo transfer.
 
 Run:
     streamlit run app.py
 """
 
+from __future__ import annotations
+
 import os
 import json
+from datetime import datetime, timezone
 
 import cv2
 import numpy as np
+import requests
 import streamlit as st
 
 from eo import config as C
@@ -24,25 +26,54 @@ from eo.pipeline import (
     OnboardPipeline,
     render_overlay,
     tile_image,
-    jpeg_bytes
+    jpeg_bytes,
 )
 
 
+# ============================================================
+# CONFIGURATION
+# ============================================================
+
+GROUND_STATION_URL = os.environ.get(
+    "ROMEO_GROUND_STATION_URL",
+    "http://127.0.0.1:8000"
+).rstrip("/")
+
+API_TOKEN = os.environ.get("ROMEO_API_TOKEN")
+
+MAX_UPLOAD_SIZE = 25 * 1024 * 1024
+
+
+# ============================================================
+# IMAGE RESIZING
+# ============================================================
+
 def resize_to_tile_grid(rgb, tile_size):
-    """Resize image proportionally to fit a complete tile grid."""
+    """Resize and pad image to a complete tile grid."""
 
     h, w = rgb.shape[:2]
 
-    target_w = max(tile_size, round(w / tile_size) * tile_size)
-    target_h = max(tile_size, round(h / tile_size) * tile_size)
+    target_w = max(
+        tile_size,
+        round(w / tile_size) * tile_size
+    )
 
-    scale = min(target_w / w, target_h / h)
+    target_h = max(
+        tile_size,
+        round(h / tile_size) * tile_size
+    )
+
+    scale = min(
+        target_w / w,
+        target_h / h
+    )
 
     new_w = max(1, round(w * scale))
     new_h = max(1, round(h * scale))
 
     interpolation = (
-        cv2.INTER_AREA if scale < 1
+        cv2.INTER_AREA
+        if scale < 1
         else cv2.INTER_CUBIC
     )
 
@@ -57,10 +88,12 @@ def resize_to_tile_grid(rgb, tile_size):
 
     top = pad_h // 2
     bottom = pad_h - top
+
     left = pad_w // 2
     right = pad_w - left
 
     if pad_w or pad_h:
+
         resized = cv2.copyMakeBorder(
             resized,
             top,
@@ -73,19 +106,27 @@ def resize_to_tile_grid(rgb, tile_size):
     return resized
 
 
-# ---------------------------------------------------------------
+# ============================================================
 # PAGE CONFIGURATION
-# ---------------------------------------------------------------
+# ============================================================
 
 st.set_page_config(
-    page_title="ROMEO onboard EO",
+    page_title="ROMEO Onboard EO",
+    page_icon="🛰️",
     layout="wide"
 )
 
+st.title("🛰️ ROMEO - Onboard Earth Observation")
 
-# ---------------------------------------------------------------
+st.caption(
+    "Adaptive energy-aware satellite image classification, "
+    "flood segmentation and intelligent data transmission."
+)
+
+
+# ============================================================
 # MODEL LOADING
-# ---------------------------------------------------------------
+# ============================================================
 
 @st.cache_resource
 def load_models():
@@ -108,7 +149,7 @@ def load_models():
             "Classifier metadata not found: " + meta_path
         )
 
-    with open(meta_path, "r") as f:
+    with open(meta_path, "r", encoding="utf-8") as f:
         meta = json.load(f)
 
     seg_path = os.path.join(
@@ -127,28 +168,13 @@ def load_models():
     return cls_model, seg_model, meta
 
 
-# ---------------------------------------------------------------
-# DASHBOARD HEADER
-# ---------------------------------------------------------------
-
-st.title("ROMEO - onboard Earth-observation triage")
-
-st.caption(
-    "Adaptive energy-aware satellite image classification, "
-    "flood segmentation and intelligent data transmission."
-)
-
-
-# ---------------------------------------------------------------
-# LOAD MODELS
-# ---------------------------------------------------------------
-
 try:
     loaded = load_models()
 
-except Exception as e:
-    st.error(f"Model loading failed: {e}")
+except Exception as exc:
+    st.error(f"Model loading failed: {exc}")
     st.stop()
+
 
 if loaded is None:
 
@@ -158,6 +184,7 @@ if loaded is None:
     )
 
     st.stop()
+
 
 cls, seg, meta = loaded
 
@@ -179,34 +206,37 @@ missing_classes = [
 if missing_classes:
 
     st.error(
-        f"Missing classifier classes in metadata: {missing_classes}"
+        f"Missing classifier classes: {missing_classes}"
     )
 
     st.stop()
 
 
-# ---------------------------------------------------------------
+# ============================================================
 # TABS
-# ---------------------------------------------------------------
+# ============================================================
 
 tab1, tab2 = st.tabs(
-    ["Live scene", "Model quality"]
+    [
+        "Live Scene",
+        "Model Quality"
+    ]
 )
 
 
-# ===============================================================
-# TAB 1: LIVE SCENE
-# ===============================================================
+# ============================================================
+# TAB 1 - LIVE SCENE
+# ============================================================
 
 with tab1:
 
-    # -----------------------------------------------------------
-    # SIDEBAR: DOWNLINK POLICY
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
+    # SIDEBAR POLICY SETTINGS
+    # --------------------------------------------------------
 
     with st.sidebar:
 
-        st.header("Downlink policy")
+        st.header("Downlink Policy")
 
         dp = st.slider(
             "Disaster threshold P(fire)+P(flood)",
@@ -240,7 +270,7 @@ with tab1:
             0.05
         )
 
-        st.header("Pass budget")
+        st.header("Pass Budget")
 
         pct = st.slider(
             "Downlink budget (% of raw scene size)",
@@ -250,46 +280,86 @@ with tab1:
             5
         )
 
-    # -----------------------------------------------------------
-    # IMAGE UPLOAD
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
+    # IMAGE UPLOADER
+    # --------------------------------------------------------
 
     up = st.file_uploader(
-        "Upload satellite scene",
-        type=["jpg", "jpeg", "png", "bmp"]
+        "Upload Satellite Scene",
+        type=[
+            "jpg",
+            "jpeg",
+            "png",
+            "bmp"
+        ],
+        key="satellite_uploader"
     )
 
-    if up is not None:
+    if up is None:
 
-        file_bytes = np.frombuffer(
-            up.read(),
+        st.info(
+            "Upload a satellite image to begin classification, "
+            "segmentation and intelligent downlink analysis."
+        )
+
+    else:
+
+        # Read uploaded bytes once.
+        original_image_bytes = up.getvalue()
+
+        if len(original_image_bytes) > MAX_UPLOAD_SIZE:
+
+            st.error(
+                "Image exceeds the 25 MB upload limit."
+            )
+
+            st.stop()
+
+        if not original_image_bytes:
+
+            st.error("Uploaded image is empty.")
+            st.stop()
+
+        # ----------------------------------------------------
+        # DECODE IMAGE
+        # ----------------------------------------------------
+
+        file_array = np.frombuffer(
+            original_image_bytes,
             dtype=np.uint8
         )
 
         bgr = cv2.imdecode(
-            file_bytes,
+            file_array,
             cv2.IMREAD_COLOR
         )
 
         if bgr is None:
 
             st.error(
-                "Unable to read this image. "
-                "Upload a valid JPG, JPEG, PNG or BMP image."
+                "Unable to decode this image. "
+                "Upload a valid JPG, PNG or BMP."
             )
 
             st.stop()
+
+        original_h, original_w = bgr.shape[:2]
 
         rgb = cv2.cvtColor(
             bgr,
             cv2.COLOR_BGR2RGB
         )
 
-        # -------------------------------------------------------
-        # RESIZE IMAGE TO TILE GRID
-        # -------------------------------------------------------
+        st.subheader("Uploaded Satellite Scene")
 
-        original_h, original_w = rgb.shape[:2]
+        st.image(
+            rgb,
+            use_container_width=True
+        )
+
+        # ----------------------------------------------------
+        # RESIZE IMAGE TO TILE GRID
+        # ----------------------------------------------------
 
         rgb = resize_to_tile_grid(
             rgb,
@@ -303,16 +373,9 @@ with tab1:
             f"Processed image: {new_w} x {new_h}"
         )
 
-        st.subheader("Uploaded satellite scene")
-
-        st.image(
-            rgb,
-            use_container_width=True
-        )
-
-        # -------------------------------------------------------
+        # ----------------------------------------------------
         # INITIALIZE PIPELINE
-        # -------------------------------------------------------
+        # ----------------------------------------------------
 
         pipe = OnboardPipeline(
             cls,
@@ -333,12 +396,12 @@ with tab1:
             for t in tiles
         )
 
-        # -------------------------------------------------------
-        # RUN PIPELINE
-        # -------------------------------------------------------
+        # ----------------------------------------------------
+        # RUN ONBOARD PIPELINE
+        # ----------------------------------------------------
 
         with st.spinner(
-            "Running onboard classification and segmentation..."
+            "Running satellite image analysis..."
         ):
 
             rep = pipe.process(
@@ -348,44 +411,44 @@ with tab1:
 
         s = rep.summary
 
-        # -------------------------------------------------------
-        # PERFORMANCE METRICS
-        # -------------------------------------------------------
+        # ----------------------------------------------------
+        # MISSION SUMMARY
+        # ----------------------------------------------------
 
-        st.subheader("Mission summary")
+        st.subheader("Mission Summary")
 
         c = st.columns(5)
 
         c[0].metric(
-            "Tiles",
+            "Total Tiles",
             s["n_tiles"]
         )
 
         c[1].metric(
-            "Bandwidth used",
+            "Bandwidth Used",
             f"{s['bandwidth_used'] * 100:.1f}%"
         )
 
         c[2].metric(
-            "Priority tiles",
+            "Priority Tiles",
             s["priority_tiles"]
         )
 
         c[3].metric(
-            "Priority lost to budget",
+            "Priority Dropped",
             s["priority_dropped"]
         )
 
         c[4].metric(
-            "Predicted flooded area",
+            "Predicted Flood Area",
             f"{s['flood_fraction'] * 100:.1f}%"
         )
 
-        # -------------------------------------------------------
-        # OVERLAY VISUALIZATION
-        # -------------------------------------------------------
+        # ----------------------------------------------------
+        # OVERLAY
+        # ----------------------------------------------------
 
-        st.subheader("Satellite scene analysis")
+        st.subheader("Satellite Scene Analysis")
 
         overlay = render_overlay(
             rep,
@@ -396,28 +459,22 @@ with tab1:
             overlay,
             use_container_width=True,
             caption=(
-                "Red = priority | Green = send | "
-                "Amber = compress | Grey = ignore | "
-                "Cyan = predicted water mask"
+                "Red = Priority | Green = Send | "
+                "Amber = Compress | Grey = Ignore | "
+                "Cyan = Predicted Water Mask"
             )
         )
 
         st.caption(
-            f"Latency on this machine - "
-            f"Classification: {s['classify_ms']:.0f} ms | "
-            f"Segmentation: {s['segment_ms']:.0f} ms"
+            f"Classification latency: {s['classify_ms']:.0f} ms | "
+            f"Segmentation latency: {s['segment_ms']:.0f} ms"
         )
 
-        # -------------------------------------------------------
-        # CLASSIFICATION PROBABILITIES
-        # -------------------------------------------------------
+        # ----------------------------------------------------
+        # TILE PREDICTIONS
+        # ----------------------------------------------------
 
-        st.subheader("Detailed tile predictions")
-
-        st.caption(
-            "Each class probability is displayed separately. "
-            "The winning class is the model's highest probability."
-        )
+        st.subheader("Detailed Tile Predictions")
 
         prediction_rows = []
 
@@ -426,7 +483,7 @@ with tab1:
             row = {
                 "Tile": f"({t.row},{t.col})",
                 "Predicted": t.pred,
-                "Confidence": round(t.conf, 3),
+                "Confidence": round(float(t.conf), 4),
 
                 "Fire": round(
                     float(t.probs[classes.index("fire")]), 4
@@ -450,8 +507,8 @@ with tab1:
 
                 "Action": t.action,
                 "Delivered": t.delivered,
-                "Bytes sent": t.sent_bytes,
-                "Water pixels": t.water_px,
+                "Bytes Sent": t.sent_bytes,
+                "Water Pixels": t.water_px,
                 "Reason": t.reason
             }
 
@@ -463,11 +520,11 @@ with tab1:
             hide_index=True
         )
 
-        # -------------------------------------------------------
+        # ----------------------------------------------------
         # ACTION SUMMARY
-        # -------------------------------------------------------
+        # ----------------------------------------------------
 
-        st.subheader("Downlink decision summary")
+        st.subheader("Downlink Decision Summary")
 
         action_cols = st.columns(4)
 
@@ -496,31 +553,309 @@ with tab1:
                 s["actions"][name]
             )
 
-    else:
+        # ====================================================
+        # DEMO IMAGE TRANSFER
+        # ====================================================
 
-        st.info(
-            "Upload a satellite scene larger than one tile "
-            "(for example, 900 x 900 pixels) to see tiling, "
-            "classification, segmentation and downlink decisions."
+        st.divider()
+
+        st.subheader("Ground Station Image Transfer")
+
+        st.warning(
+            "This is a local HTTP demonstration transfer. "
+            "It is not a satellite radio downlink or emergency alert."
         )
 
+        st.write(
+            "Send the analyzed satellite image and its metadata "
+            "to the IEOS Ground Station."
+        )
 
-# ===============================================================
-# TAB 2: MODEL QUALITY
-# ===============================================================
+        # ----------------------------------------------------
+        # BUILD METADATA
+        # ----------------------------------------------------
+
+        class_probabilities = {}
+
+        for class_name in classes:
+
+            index = classes.index(class_name)
+
+            values = [
+                float(t.probs[index])
+                for t in rep.tiles
+            ]
+
+            class_probabilities[class_name] = float(
+                np.mean(values)
+            )
+
+        total_probability = sum(
+            class_probabilities.values()
+        )
+
+        if total_probability > 0:
+
+            class_probabilities = {
+                key: value / total_probability
+                for key, value in class_probabilities.items()
+            }
+
+        predicted_class = max(
+            class_probabilities,
+            key=class_probabilities.get
+        )
+
+        confidence = float(
+            class_probabilities[predicted_class]
+        )
+
+        action_summary = {}
+
+        for t in rep.tiles:
+
+            action = str(t.action)
+
+            action_summary[action] = (
+                action_summary.get(action, 0) + 1
+            )
+
+        tile_metadata = []
+
+        for t in rep.tiles:
+
+            tile_metadata.append({
+                "row": int(t.row),
+                "col": int(t.col),
+                "predicted_class": str(t.pred),
+                "confidence": float(t.conf),
+                "action": str(t.action),
+                "delivered": bool(t.delivered),
+                "sent_bytes": int(t.sent_bytes),
+                "water_pixels": int(t.water_px),
+                "reason": str(t.reason),
+            })
+
+        metadata = {
+            "transfer_type": "DEMO_IMAGE_TRANSFER",
+            "system": "ROMEO-EO",
+
+            "original_filename": up.name,
+
+            "original_width": int(original_w),
+            "original_height": int(original_h),
+
+            "processed_width": int(new_w),
+            "processed_height": int(new_h),
+
+            "timestamp": datetime.now(
+                timezone.utc
+            ).isoformat(),
+
+            "predicted_class": predicted_class,
+            "confidence": confidence,
+
+            "class_probabilities": class_probabilities,
+
+            "tile_count": len(rep.tiles),
+
+            "flood_fraction": float(
+                s["flood_fraction"]
+            ),
+
+            "bandwidth_used": float(
+                s["bandwidth_used"]
+            ),
+
+            "action_summary": action_summary,
+
+            "tile_predictions": tile_metadata,
+
+            "note": (
+                "Demonstration image transfer only. "
+                "Not an emergency alert."
+            )
+        }
+
+        # ----------------------------------------------------
+        # TRANSFER BUTTON
+        # ----------------------------------------------------
+
+        if st.button(
+            "📡 DEMO IMAGE TRANSFER",
+            type="primary",
+            use_container_width=True,
+            key="demo_transfer_button"
+        ):
+
+            # IMPORTANT:
+            # Re-encode the decoded image as an actual JPEG.
+            # This ensures extension, MIME type and file
+            # signature all agree at the Ground Station.
+
+            success, encoded_image = cv2.imencode(
+                ".jpg",
+                bgr,
+                [
+                    cv2.IMWRITE_JPEG_QUALITY,
+                    95
+                ]
+            )
+
+            if not success:
+
+                st.error(
+                    "Could not encode satellite image as JPEG."
+                )
+
+            else:
+
+                demo_image_bytes = encoded_image.tobytes()
+
+                headers = {}
+
+                if API_TOKEN:
+
+                    headers["X-ROMEO-Token"] = API_TOKEN
+
+                files = {
+                    "file": (
+                        "satellite_scene.jpg",
+                        demo_image_bytes,
+                        "image/jpeg"
+                    )
+                }
+
+                form_data = {
+                    "metadata": json.dumps(
+                        metadata,
+                        allow_nan=False
+                    )
+                }
+
+                try:
+
+                    with st.spinner(
+                        "Transferring image to Ground Station..."
+                    ):
+
+                        response = requests.post(
+                            f"{GROUND_STATION_URL}/api/demo",
+                            files=files,
+                            data=form_data,
+                            headers=headers,
+                            timeout=90
+                        )
+
+                    # ----------------------------------------
+                    # CHECK RESPONSE
+                    # ----------------------------------------
+
+                    if response.status_code in (200, 201):
+
+                        result = response.json()
+
+                        if result.get("acknowledged") is True:
+
+                            st.success(
+                                "Ground Station successfully "
+                                "acknowledged the demo transfer."
+                            )
+
+                            st.json(result)
+
+                            st.session_state[
+                                "last_demo_transfer"
+                            ] = result
+
+                        else:
+
+                            st.error(
+                                "Ground Station did not confirm "
+                                "the image transfer."
+                            )
+
+                            st.json(result)
+
+                    else:
+
+                        st.error(
+                            "Ground Station rejected the transfer. "
+                            f"HTTP {response.status_code}"
+                        )
+
+                        try:
+                            st.json(response.json())
+
+                        except ValueError:
+                            st.code(response.text)
+
+                except requests.exceptions.ConnectionError:
+
+                    st.error(
+                        "Could not connect to Ground Station. "
+                        "Check that the API server is running "
+                        "at " + GROUND_STATION_URL
+                    )
+
+                except requests.exceptions.Timeout:
+
+                    st.error(
+                        "Ground Station transfer timed out. "
+                        "Check the API server before retrying."
+                    )
+
+                except requests.exceptions.RequestException as exc:
+
+                    st.error(
+                        f"Transfer request failed: {exc}"
+                    )
+
+                except ValueError as exc:
+
+                    st.error(
+                        f"Invalid response from Ground Station: {exc}"
+                    )
+
+        # ----------------------------------------------------
+        # LAST TRANSFER RESULT
+        # ----------------------------------------------------
+
+        last_result = st.session_state.get(
+            "last_demo_transfer"
+        )
+
+        if last_result:
+
+            st.caption("Last successful demo transfer")
+
+            st.write(
+                "Demo ID:",
+                last_result.get("demo_id", "Not available")
+            )
+
+            st.write(
+                "Status:",
+                last_result.get("status", "Unknown")
+            )
+
+
+# ============================================================
+# TAB 2 - MODEL QUALITY
+# ============================================================
 
 with tab2:
 
-    st.subheader("Classifier evaluation")
+    st.subheader("Classifier Evaluation")
 
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
     # CLASSIFIER METRICS
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
 
     c = st.columns(4)
 
     c[0].metric(
-        "Test accuracy",
+        "Test Accuracy",
         f"{meta['test_accuracy'] * 100:.1f}%"
     )
 
@@ -530,25 +865,25 @@ with tab2:
     )
 
     c[2].metric(
-        "Flood recall",
+        "Flood Recall",
         f"{meta['per_class']['flood']['recall']:.3f}"
     )
 
     c[3].metric(
-        "ECE (calibrated)",
+        "ECE Calibrated",
         f"{meta['ece_after']:.3f}"
     )
 
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
     # EVALUATION VISUALIZATIONS
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
 
-    st.subheader("Evaluation visualizations")
+    st.subheader("Evaluation Visualizations")
 
     visualizations = [
-        ("confusion_matrix.png", "Confusion matrix"),
-        ("training_curves.png", "Training curves"),
-        ("reliability.png", "Reliability diagram")
+        ("confusion_matrix.png", "Confusion Matrix"),
+        ("training_curves.png", "Training Curves"),
+        ("reliability.png", "Reliability Diagram")
     ]
 
     for filename, caption in visualizations:
@@ -566,9 +901,9 @@ with tab2:
                 width=520
             )
 
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
     # FULL EVALUATION REPORT
-    # -----------------------------------------------------------
+    # --------------------------------------------------------
 
     report_path = os.path.join(
         "results",
@@ -577,17 +912,15 @@ with tab2:
 
     if os.path.exists(report_path):
 
-        with st.expander(
-            "Full evaluation report"
-        ):
+        with st.expander("Full Evaluation Report"):
 
-            with open(report_path, "r", encoding="utf-8") as f:
+            with open(
+                report_path,
+                "r",
+                encoding="utf-8"
+            ) as f:
 
-                st.markdown(
-                    f.read()
-                )
-
-        # Additional evaluation charts.
+                st.markdown(f.read())
 
         for filename in (
             "robustness.png",
@@ -605,11 +938,16 @@ with tab2:
                 st.image(
                     path,
                     width=620,
-                    caption=filename.replace(".png", "").replace("_", " ").title()
+                    caption=filename.replace(
+                        ".png", ""
+                    ).replace(
+                        "_", " "
+                    ).title()
                 )
 
     else:
 
         st.info(
-            "Full evaluation report not found at results/REPORT.md."
+            "Full evaluation report not found at "
+            "results/REPORT.md."
         )

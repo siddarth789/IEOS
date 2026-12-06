@@ -31,7 +31,7 @@ def disaster_probability(probs, classes=CLASSES):
     return float(probs[..., idx].sum(axis=-1)) if probs.ndim == 1 else probs[..., idx].sum(axis=-1)
 
 
-def decide(probs, policy=None, classes=CLASSES):
+def decide(probs, policy=None, classes=CLASSES, cloud_probability=None):
     """probs: calibrated probability vector -> (action, reason)."""
     policy = policy or Policy()
     probs = np.asarray(probs, dtype=float)
@@ -49,8 +49,22 @@ def decide(probs, policy=None, classes=CLASSES):
         return "COMPRESS", (
             f"Unsure (top '{name}' at {conf:.2f}); send a small copy for "
             "review instead of dropping it.")
-    if name == "cloud" and conf >= policy.ignore_cloud:
-        return "IGNORE", f"Cloud at {conf:.2f}: no usable ground content."
+    if name == "cloud":
+        if cloud_probability is None:
+            # Preserve the original behavior if the cloud model is unavailable.
+            if conf >= policy.ignore_cloud:
+                return "IGNORE", f"Cloud at {conf:.2f}: no usable ground content."
+        elif cloud_probability >= policy.ignore_cloud:
+            return "IGNORE", (
+                f"Binary cloud detector={cloud_probability:.2f} >= "
+                f"{policy.ignore_cloud:.2f}: no usable ground content."
+            )
+        else:
+            return "COMPRESS", (
+                f"Five-class model predicts cloud ({conf:.2f}), but binary "
+                f"cloud probability is only {cloud_probability:.2f}; "
+                "retain a small copy for review."
+            )
     if name == "land" and conf >= policy.ignore_land:
         return "IGNORE", f"Land at {conf:.2f}: nothing of interest."
     if name == "water":

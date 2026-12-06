@@ -1,12 +1,13 @@
-
 """
 eo/data.py - dataset scanning, de-duplication, leak-free splitting and
 tf.data pipelines for both the classifier and the segmenter.
 
 Leakage control:
   * exact duplicates removed with md5
-  * near duplicates (same 64-bit difference hash) are put in one GROUP
-  * a group never straddles train/val/test (StratifiedGroupKFold)
+  * flood tiles grouped by source image
+  * cloud tiles grouped by original satellite scene
+  * unrelated images kept in independent groups
+  * a group never straddles train/val/test
 """
 
 import os
@@ -99,11 +100,25 @@ def scan_classification():
 
                     stem = os.path.splitext(name)[0]
 
-                    group = (
-                        "src:" + stem.split("__r")[0]
-                        if "__r" in stem
-                        else dhash(img)
-                    )
+                    if "__r" in stem:
+                        # Flood tiles: preserve existing source-image grouping
+                        group = "src:" + stem.split("__r")[0]
+
+                    elif "-visual-" in stem:
+                        # Cloud tiles: group by original satellite scene ID
+                        source_id, tile_info = stem.rsplit("-visual-", 1)
+                        tile_parts = tile_info.split("-")
+
+                        if len(tile_parts) == 2 and all(
+                            part.isdigit() for part in tile_parts
+                        ):
+                            group = "cloud-scene:" + source_id
+                        else:
+                            group = "img:" + os.path.abspath(full)
+
+                    else:
+                        # Other datasets: keep each image independent
+                        group = "img:" + os.path.abspath(full)
 
                     rows.append({
                         "path": use,

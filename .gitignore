@@ -14,3 +14,24 @@ backup_before_demo/
 
 outputs/satellite_cls_old.keras
 outputs/water_unet_old.keras
+
+# Local datasets and downloaded archives
+additional_datasets/
+*.zip
+
+# Project backups
+backup_before_ieos_website/
+ieos_new_backup_working/
+ieos_pages_backup/
+backup_before_demo/
+
+# Temporary files
+*.bak
+*.pyc
+*.log
+
+# Generated runtime data
+outputs/batch_runs/
+outputs/generated_alerts/
+outputs/ground_station/
+outputs/runs/
