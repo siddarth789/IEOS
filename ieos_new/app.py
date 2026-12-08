@@ -13,14 +13,15 @@ from style import load_theme
 
 st.set_page_config(
     page_title="IEOS | Mission Control",
-    page_icon="🛰️",
+    page_icon=":material/satellite_alt:",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
 load_theme()
 
-
+from auth import require_login
+require_login()
 # --------------------------------------------------
 # API CONFIGURATION
 # --------------------------------------------------
@@ -60,7 +61,7 @@ def check_api():
 st.sidebar.markdown(
     """
     <div class="sidebar-brand">
-        <div class="sidebar-logo">🛰️ IEOS</div>
+        <div class="sidebar-logo">IEOS</div>
         <div class="sidebar-subtitle">
             INTELLIGENT EARTH<br>
             OBSERVATION SYSTEM
@@ -103,7 +104,7 @@ else:
         unsafe_allow_html=True
     )
 
-if st.sidebar.button("↻ Refresh System", use_container_width=True):
+if st.sidebar.button("Ã¢â€ Â» Refresh System", use_container_width=True):
     check_api.clear()
     st.rerun()
 
@@ -117,26 +118,27 @@ st.sidebar.markdown("---")
 overview = st.Page(
     "pages/1_Overview.py",
     title="Mission Overview",
-    icon="🏠",
+    icon=":material/dashboard:",
+
     default=True
 )
 
 satellite_ai = st.Page(
     "pages/2_ROMEO.py",
     title="Satellite AI Analysis",
-    icon="🛰️"
+    icon=":material/satellite_alt:",
 )
 
 ground_station = st.Page(
     "pages/3_Ground_Station.py",
     title="Ground Station",
-    icon="📡"
+    icon=":material/radar:",
 )
 
 gallery = st.Page(
     "pages/4_Gallery.py",
     title="Satellite Image Gallery",
-    icon="🖼️"
+    icon=":material/photo_library:",
 )
 
 navigation = st.navigation(
